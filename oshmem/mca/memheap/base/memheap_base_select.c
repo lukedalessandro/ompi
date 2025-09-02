@@ -122,6 +122,81 @@ static void *memheap_mmap_get(void *hint, size_t size)
     return addr;
 }
 
+/**
+ * @brief Allocate a uniform base address via a global consensus protocol.
+ *
+ * Each round, the algorithm allgathers the world's base addresses, computes the
+ * maximum address, and determines if their is a consensus. PEs that have an
+ * allocation that is not at the world maximum allocation will munmap + mmap
+ * their current allocation using the world maximum as a hint.
+ *
+ * @param[in]   size    The size of the buffer to mmap
+ * @param[in]   hint    An mmap hint for the first attempt
+ * @param[out]  result  The mapped address, unmodified if consensus failed
+ *
+ * @return An error code if communication failed, otherwise OSHMEM_SUCCESS.
+ */
+static int memheap_base_address_consensus(size_t size, void *hint, void **result)
+{
+    int nprocs = oshmem_num_procs();
+    void **bases = calloc(nprocs, sizeof(*bases));
+    if (NULL == bases) {
+        MEMHEAP_ERROR("Failed to allocate %zu bytes of temporary space for "
+                      "allgather", nprocs * sizeof(*bases));
+        return OSHMEM_ERR_OUT_OF_RESOURCE;
+    }
+
+    int rc = OSHMEM_SUCCESS;
+    void *base = memheap_mmap_get(hint, size);
+    void *max = base; /* avoids munmap in first round */
+
+    for (int i = 0; i < mca_memheap_base_consensus_rounds; ++i) {
+        if (base != max) {
+            (void)munmap(base, size);
+            base = memheap_mmap_get(max, size);
+        }
+
+        rc = oshmem_shmem_allgather(&base, bases, sizeof(base));
+        if (OSHMEM_SUCCESS != rc) {
+            MEMHEAP_ERROR("Failed to allgather base segments during memheap "
+                          "consensus protocol (error %d)", rc);
+            break;
+        }
+
+        bool consensus = true;
+        for (int i = 0; i < nprocs; ++i) {
+            max = max > bases[i] ? max : bases[i];
+            consensus &= (base == bases[i]);
+        }
+
+        if (consensus) {
+            MEMHEAP_VERBOSE(10, "#%d: Found memheap base address via consensus "
+                            "in round %d of %d. base: %p", oshmem_my_proc_id(),
+                            i + 1, mca_memheap_base_consensus_rounds, base);
+            *result = base;
+            goto exit;
+        }
+
+        MEMHEAP_VERBOSE(100, "#%d: Failed to reach consensus for memheap base "
+                        "address in round %d of %d. base %p: max %p",
+                        oshmem_my_proc_id(), i + 1,
+                        mca_memheap_base_consensus_rounds, base, max);
+    }
+
+    (void)munmap(base, size); /* didn't find consensus on this path */
+
+    if (OSHMEM_SUCCESS == rc) { /* no allgather errors occurred on this path */
+        MEMHEAP_VERBOSE(5, "#%d: Failed to reach consensus for base address "
+                        "within %d rounds. [mca_memheap_base_consensus_rounds: "
+                        "%d]", mca_memheap_base_consensus_rounds,
+                        mca_memheap_base_consensus_rounds);
+    }
+
+  exit:
+    free(bases);
+    return OSHMEM_SUCCESS;
+}
+
 static int memheap_exchange_base_address(size_t size, void **address)
 {
     int nprocs = oshmem_num_procs();
@@ -194,6 +269,20 @@ out:
 static int memheap_base_segment_setup(size_t size)
 {
     int rc;
+
+    if (0 < mca_memheap_base_consensus_rounds) {
+        void *base = NULL;
+        rc = memheap_base_address_consensus(size, mca_sshmem_base_start_address, &base);
+        if (OSHMEM_SUCCESS != rc) {
+            MEMHEAP_ERROR("Failed to setup base segment address (error %d)", rc);
+            return rc;
+        }
+
+        if (NULL != base) {
+            mca_sshmem_base_start_address = base;
+            goto done;
+        }
+    }
 
     if ((mca_sshmem_base_start_address == (void *)UINTPTR_MAX) ||
         (mca_sshmem_base_start_address == NULL)) {

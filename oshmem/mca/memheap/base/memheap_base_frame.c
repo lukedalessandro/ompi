@@ -33,6 +33,7 @@
 
 int mca_memheap_base_output = -1;
 int mca_memheap_base_key_exchange = 1;
+int mca_memheap_base_consensus_rounds = 0;
 opal_list_t mca_memheap_base_components_opened = {{0}};
 int mca_memheap_base_already_opened = 0;
 mca_memheap_map_t mca_memheap_base_map = {{{{0}}}};
@@ -52,6 +53,22 @@ static int mca_memheap_base_register(mca_base_register_flag_t flags)
                                  OPAL_INFO_LVL_9,
                                  MCA_BASE_VAR_SCOPE_READONLY,
                                  &mca_memheap_base_key_exchange);
+
+    mca_base_var_register("oshmem",
+                          "memheap",
+                          "base",
+                          "consensus_rounds",
+                          "Maximum number of rounds to use during base "
+                          "address negotiation, 0 disables the "
+                          "consensus protocol",
+                          MCA_BASE_VAR_TYPE_INT,
+                          NULL,
+                          0,
+                          MCA_BASE_VAR_FLAG_SETTABLE,
+                          OPAL_INFO_LVL_9,
+                          MCA_BASE_VAR_SCOPE_READONLY,
+                          &mca_memheap_base_consensus_rounds);
+
 
     mca_base_var_register("oshmem", "memheap", "base", "device_nic_mem_seg_size",
                           "Size of memory block used for allocations with hint SHMEM_HINT_DEVICE_NIC_MEM",

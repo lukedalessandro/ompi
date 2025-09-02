@@ -40,6 +40,7 @@ OSHMEM_DECLSPEC int mca_memheap_base_select(void);
 
 extern int mca_memheap_base_already_opened;
 extern int mca_memheap_base_key_exchange;
+extern int mca_memheap_base_consensus_rounds;
 extern int mca_memheap_num_segments_warn;
 
 #define HEAP_SEG_INDEX              0
