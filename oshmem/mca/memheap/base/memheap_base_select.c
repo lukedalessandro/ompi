@@ -152,7 +152,15 @@ static int memheap_base_address_consensus(size_t size, void *hint, void **result
 
     for (int i = 0; i < mca_memheap_base_consensus_rounds; ++i) {
         if (base != max) {
-            (void)munmap(base, size);
+            MEMHEAP_VERBOSE(100, "#%d: Failed to reach consensus for memheap "
+                            "base address in round %d of %d. base %p: max %p",
+                            oshmem_my_proc_id(), i + 1,
+                            mca_memheap_base_consensus_rounds, base, max);
+
+            if (-1 == munmap(base, size)) {
+                MEMHEAP_ERROR("munmap failed during consensus");
+            }
+
             base = memheap_mmap_get(max, size);
         }
 
@@ -176,11 +184,6 @@ static int memheap_base_address_consensus(size_t size, void *hint, void **result
             *result = base;
             goto exit;
         }
-
-        MEMHEAP_VERBOSE(100, "#%d: Failed to reach consensus for memheap base "
-                        "address in round %d of %d. base %p: max %p",
-                        oshmem_my_proc_id(), i + 1,
-                        mca_memheap_base_consensus_rounds, base, max);
     }
 
     (void)munmap(base, size); /* didn't find consensus on this path */
